@@ -38,6 +38,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.profile_widgets = {}
         self.profile_states = {profile.id: "checking" for profile in self.profiles}
         self.busy_profiles = set()
+        self.configuration_states = {}
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="model-manager")
         self._closed = False
         self._status_poll_active = False
@@ -152,6 +153,7 @@ class MainWindow(Gtk.ApplicationWindow):
         row.set_child(content)
         self.model_list.append(row)
         self.profile_widgets[profile.id] = (toggle, status, handler_id)
+        self.profile_widgets[profile.id + ":description"] = description
         self.render_profile(profile.id)
 
     def render_profile(self, profile_id):
@@ -167,7 +169,19 @@ class MainWindow(Gtk.ApplicationWindow):
             "checking": "Checking…", "error": "Error — retry",
             "missing": "Missing", "running": "Loading…",
         }
-        label.set_text(labels.get(state, state.capitalize()))
+        config_state = self.configuration_states.get(profile_id)
+        status_text = labels.get(state, state.capitalize())
+        if config_state and config_state.status == "pending":
+            status_text += " · Changes pending"
+        label.set_text(status_text)
+        description = self.profile_widgets.get(profile_id + ":description")
+        if description is not None:
+            profile = self.controller.profiles[profile_id]
+            context = (config_state.desired.context_length if config_state
+                       else profile.context_length)
+            description.set_text(f"Docker Compose · :{profile.port} · {context:,} context")
+            if config_state and config_state.status == "pending":
+                description.set_tooltip_text("Saved settings differ from existing container. Start to apply changes.")
         for css_class in ("runtime-ready", "memory-warning"):
             label.remove_css_class(css_class)
         if state == "ready":
@@ -186,26 +200,49 @@ class MainWindow(Gtk.ApplicationWindow):
             toggle.handler_unblock(handler_id)
 
     def on_profile_info(self, _button, profile):
-        """Show effective deployment locations without suggesting JSON edits apply to Docker."""
+        self.executor.submit(self._read_profile_info, profile)
+
+    def _read_profile_info(self, profile):
+        try:
+            state = self.inference_config.configuration_state(profile)
+            error = None
+        except Exception as exc:
+            state, error = None, str(exc)
+        GLib.idle_add(self._profile_info_loaded, profile, state, error)
+
+    def _profile_info_loaded(self, profile, state, error):
+        if self._closed:
+            return GLib.SOURCE_REMOVE
+        if error:
+            self.show_message("Unable to verify model configuration", error)
+            return GLib.SOURCE_REMOVE
         try:
             size_mib = (profile.model_path.stat().st_size + 1048575) // 1048576
             size = f"{size_mib:,} MiB"
         except OSError:
             size = "Unavailable"
+        desired = state.desired
+        status_labels = {"in_sync": "In sync", "pending": "Changes pending",
+                         "not_deployed": "Not deployed", "unknown": "Unable to verify"}
+        differences = ("\nDifferences: " + ", ".join(state.differences)
+                       if state.differences else "")
         self.show_message(
-            f"{profile.name} — deployment configuration",
+            f"{profile.name} — effective configuration",
             f"GGUF: {profile.model_path}\n"
             f"GGUF file size: {size}\n"
             f"Docker Compose: {profile.compose_file}\n"
             f"Environment: {profile.env_file}\n"
             f"Container: {profile.container_name}\n"
-            f"Endpoint: http://127.0.0.1:{profile.port}\n"
-            f"Model alias: {profile.alias}\n"
-            f"Profile context: {profile.context_length:,}\n"
-            f"Profile GPU layers: {profile.gpu_layers}\n\n"
-            "Compose settings control the actual llama.cpp process. "
-            "These profile values are descriptive; changing them alone does not reconfigure Docker."
+            f"Endpoint: http://127.0.0.1:{profile.port}\n\n"
+            f"Configuration: {status_labels[state.status]}{differences}\n"
+            f"Context: {desired.context_length:,}\n"
+            f"GPU layers: {desired.gpu_layers}\n"
+            f"Parallel slots: {desired.parallel}\n"
+            f"Flash attention: {desired.flash_attention}\n"
+            f"Model alias: {desired.alias}\n"
+            f"{state.detail}"
         )
+        return GLib.SOURCE_REMOVE
 
     def on_profile_settings(self, _button, profile_id):
         if profile_id in self.busy_profiles:
@@ -423,9 +460,11 @@ class MainWindow(Gtk.ApplicationWindow):
         results = {}
         for profile in self.profiles:
             try:
-                results[profile.id] = (self.controller.status(profile.id), None)
+                runtime_status = self.controller.status(profile.id)
+                configuration = self.inference_config.configuration_state(profile)
+                results[profile.id] = (runtime_status, configuration, None)
             except Exception as exc:
-                results[profile.id] = ("error", str(exc))
+                results[profile.id] = ("error", None, str(exc))
         GLib.idle_add(self._statuses_received, results, generation)
 
     def _statuses_received(self, results, generation):
@@ -433,10 +472,12 @@ class MainWindow(Gtk.ApplicationWindow):
         if self._closed or generation != self._poll_generation:
             return GLib.SOURCE_REMOVE
         errors = []
-        for profile_id, (state, error) in results.items():
+        for profile_id, (state, configuration, error) in results.items():
             if profile_id in self.busy_profiles:
                 continue
             self.profile_states[profile_id] = state
+            if configuration is not None:
+                self.configuration_states[profile_id] = configuration
             self.render_profile(profile_id)
             if error:
                 errors.append(f"{profile_id}: {error}")

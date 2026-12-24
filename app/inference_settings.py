@@ -145,3 +145,69 @@ class InferenceConfiguration:
             if os.path.exists(temp_name):
                 os.unlink(temp_name)
         return settings
+
+
+@dataclass(frozen=True)
+class ConfigurationState:
+    status: str
+    desired: InferenceSettings
+    deployed: InferenceSettings | None
+    differences: tuple[str, ...] = ()
+    detail: str = ""
+
+
+def compare_commands(desired: list[str], deployed: list[str]) -> tuple[str, ...]:
+    """Compare complete commands so unrecognized model-specific flags count."""
+    if desired == deployed:
+        return ()
+    try:
+        expected = extract_settings(desired)
+        actual = extract_settings(deployed)
+    except (ValueError, TypeError):
+        return ("Full llama.cpp command differs",)
+    names = ("context_length", "gpu_layers", "parallel", "flash_attention", "alias")
+    differences = [name for name in names if getattr(expected, name) != getattr(actual, name)]
+    if replace_settings(deployed, expected) != desired:
+        differences.append("Other llama.cpp arguments")
+    return tuple(differences)
+
+
+def assess_configuration(desired: list[str], deployed: list[str] | None,
+                         container_status: str) -> ConfigurationState:
+    settings = extract_settings(desired)
+    if container_status == "absent":
+        return ConfigurationState("not_deployed", settings, None,
+                                  detail="No container exists; settings apply on first start")
+    if deployed is None:
+        return ConfigurationState("unknown", settings, None,
+                                  detail="Unable to read deployed command")
+    differences = compare_commands(desired, deployed)
+    try:
+        actual = extract_settings(deployed)
+    except (ValueError, TypeError):
+        actual = None
+    if differences:
+        return ConfigurationState("pending", settings, actual, differences,
+                                  "Existing container differs from desired Compose command")
+    return ConfigurationState("in_sync", settings, actual)
+
+
+def _read_container_command(inspected: dict) -> list[str] | None:
+    command = inspected.get("Config", {}).get("Cmd")
+    if isinstance(command, list) and all(isinstance(value, str) for value in command):
+        return command
+    return None
+
+
+def _configuration_state(self, profile):
+    from app.runtimes.docker import DockerRuntime
+    docker = DockerRuntime(self.runner)
+    desired = self._command(profile, self.path(profile) if self.path(profile).is_file() else None)
+    state = docker.container_status(profile)
+    if state == "absent":
+        return assess_configuration(desired, None, state)
+    inspected = docker.inspect(profile)
+    return assess_configuration(desired, _read_container_command(inspected), state)
+
+
+InferenceConfiguration.configuration_state = _configuration_state
