@@ -1,48 +1,22 @@
-
 /* Local Model Manager — GTK4 stylesheet */
-
-window {
-    font-size: 14px;
-}
-
-.section-heading {
-    font-size: 18px;
-    font-weight: 700;
-}
-
+window { font-size: 14px; }
+.section-heading { font-size: 18px; font-weight: 700; }
 .gpu-panel {
     background-color: alpha(currentColor, 0.055);
     border: 1px solid alpha(currentColor, 0.10);
     border-radius: 10px;
     padding: 20px;
 }
-
-.model-list {
-    background: transparent;
-}
-
+.model-list { background: transparent; }
 .model-row {
     background-color: alpha(currentColor, 0.035);
     border-bottom: 1px solid alpha(currentColor, 0.10);
 }
-
-.model-row:first-child {
-    border-top-left-radius: 8px;
-    border-top-right-radius: 8px;
-}
-
-.model-row:last-child {
-    border-bottom: none;
-    border-bottom-left-radius: 8px;
-    border-bottom-right-radius: 8px;
-}
-
-.model-name {
-    font-size: 15px;
-    font-weight: 600;
-}
-
-.memory-warning {
-    color: #d99a32;
-    font-weight: 500;
-}
+.model-row:first-child { border-top-left-radius: 8px; border-top-right-radius: 8px; }
+.model-row:last-child { border-bottom: none; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
+.model-name { font-size: 15px; font-weight: 600; }
+.runtime-status { font-size: 12px; opacity: 0.8; }
+.runtime-ready { color: #66b58c; opacity: 1; }
+.memory-warning { color: #d99a32; font-weight: 500; }
+/* Avoid negative slider intrinsic dimensions in some GTK4 themes. */
+switch slider { min-width: 0; min-height: 0; }

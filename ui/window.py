@@ -38,7 +38,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="model-manager")
         self._closed = False
         self._status_poll_active = False
-        self._state_lock = threading.Lock()
+        self._poll_generation = 0
         self.refresh_source_id = None
 
         self.refresh_button.connect(
@@ -82,7 +82,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self.add_model_row(model)
 
         self.update_summary()
-        self.warning_label.set_visible(False)
+        # Preserve runtime errors until the next completed status refresh.
 
     def update_summary(self):
         ready = sum(self.profile_states.get(p.id) == "ready" for p in self.profiles)
@@ -96,27 +96,41 @@ class MainWindow(Gtk.ApplicationWindow):
         row.add_css_class("model-row")
         content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         for side in ("top", "bottom", "start", "end"):
-            getattr(content, f"set_margin_{side}")(12)
-        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            getattr(content, f"set_margin_{side}")(10)
+
+        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         details.set_hexpand(True)
+
+        heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         name = Gtk.Label(label=profile.name, xalign=0)
         name.add_css_class("model-name")
-        details.append(name)
+        name.set_ellipsize(3)
+        name.set_hexpand(True)
+        name.set_tooltip_text(str(profile.model_path))
+        heading.append(name)
+
+        status = Gtk.Label(label="Checking…", xalign=1)
+        status.add_css_class("runtime-status")
+        heading.append(status)
+        details.append(heading)
+
         description = Gtk.Label(
-            label=f"Docker Compose · Port {profile.port} · Context {profile.context_length:,}",
+            label=f"Docker Compose · :{profile.port} · {profile.context_length:,} context",
             xalign=0,
         )
         description.add_css_class("dim-label")
+        description.set_ellipsize(3)
+        description.set_tooltip_text(
+            f"Model: {profile.model_path}\\n"
+            f"Container: {profile.container_name}\\n"
+            f"Endpoint: http://127.0.0.1:{profile.port}"
+        )
         details.append(description)
-        location = Gtk.Label(label=str(profile.model_path), xalign=0)
-        location.add_css_class("dim-label")
-        location.set_ellipsize(3)
-        location.set_tooltip_text(str(profile.model_path))
-        details.append(location)
-        status = Gtk.Label(label="Checking…", xalign=0)
-        details.append(status)
+
         toggle = Gtk.Switch()
         toggle.set_valign(Gtk.Align.CENTER)
+        toggle.set_halign(Gtk.Align.END)
+        toggle.set_tooltip_text("Start or stop the model server")
         handler_id = toggle.connect("notify::active", self.on_profile_toggled, profile.id)
         content.append(details)
         content.append(toggle)
@@ -132,12 +146,24 @@ class MainWindow(Gtk.ApplicationWindow):
         toggle, label, handler_id = widgets
         state = self.profile_states.get(profile_id, "checking")
         busy = profile_id in self.busy_profiles
-        label.set_text(state.capitalize())
-        label.remove_css_class("memory-warning")
-        if state in ("error", "missing"):
+        labels = {
+            "ready": "Ready", "starting": "Starting…",
+            "stopping": "Stopping…", "stopped": "Stopped",
+            "checking": "Checking…", "error": "Error — retry",
+            "missing": "Missing", "running": "Loading…",
+        }
+        label.set_text(labels.get(state, state.capitalize()))
+        for css_class in ("runtime-ready", "memory-warning"):
+            label.remove_css_class(css_class)
+        if state == "ready":
+            label.add_css_class("runtime-ready")
+        elif state in ("error", "missing"):
             label.add_css_class("memory-warning")
-        toggle.set_sensitive(not busy and state not in ("checking", "error", "missing"))
-        # Avoid generating a new user action when synchronizing a switch.
+
+        # Error is retryable by switching on; missing model files are not.
+        toggle.set_sensitive(
+            not busy and state not in ("checking", "missing", "starting", "stopping")
+        )
         toggle.handler_block(handler_id)
         try:
             toggle.set_active(state in ("ready", "starting", "running"))
@@ -149,6 +175,7 @@ class MainWindow(Gtk.ApplicationWindow):
             return
         action = "start" if toggle.get_active() else "stop"
         self.busy_profiles.add(profile_id)
+        self._poll_generation += 1
         self.profile_states[profile_id] = "starting" if action == "start" else "stopping"
         self.render_profile(profile_id)
         self.executor.submit(self._perform_action, profile_id, action)
@@ -168,11 +195,14 @@ class MainWindow(Gtk.ApplicationWindow):
         if self._closed:
             return GLib.SOURCE_REMOVE
         self.busy_profiles.discard(profile_id)
+        self._poll_generation += 1
         self.profile_states[profile_id] = result
         self.render_profile(profile_id)
         self.update_summary()
         self.refresh_gpu()
         if error:
+            self.warning_label.set_text(f"{profile_id}: {error}")
+            self.warning_label.set_visible(True)
             self.show_message(f"Unable to manage {profile_id}", error)
         self.poll_statuses()
         return GLib.SOURCE_REMOVE
@@ -181,29 +211,32 @@ class MainWindow(Gtk.ApplicationWindow):
         if self._closed or self._status_poll_active:
             return
         self._status_poll_active = True
-        self.executor.submit(self._fetch_statuses)
+        generation = self._poll_generation
+        self.executor.submit(self._fetch_statuses, generation)
 
-    def _fetch_statuses(self):
+    def _fetch_statuses(self, generation):
         results = {}
         for profile in self.profiles:
             try:
                 results[profile.id] = (self.controller.status(profile.id), None)
             except Exception as exc:
                 results[profile.id] = ("error", str(exc))
-        GLib.idle_add(self._statuses_received, results)
+        GLib.idle_add(self._statuses_received, results, generation)
 
-    def _statuses_received(self, results):
+    def _statuses_received(self, results, generation):
         self._status_poll_active = False
-        if self._closed:
+        if self._closed or generation != self._poll_generation:
             return GLib.SOURCE_REMOVE
+        errors = []
         for profile_id, (state, error) in results.items():
             if profile_id in self.busy_profiles:
                 continue
             self.profile_states[profile_id] = state
             self.render_profile(profile_id)
             if error:
-                self.warning_label.set_text(f"{profile_id}: {error}")
-                self.warning_label.set_visible(True)
+                errors.append(f"{profile_id}: {error}")
+        self.warning_label.set_text("\\n".join(errors))
+        self.warning_label.set_visible(bool(errors))
         self.update_summary()
         return GLib.SOURCE_REMOVE
 
