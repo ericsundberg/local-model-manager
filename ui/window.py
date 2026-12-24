@@ -30,6 +30,10 @@ class MainWindow(Gtk.ApplicationWindow):
 
         self.registry = ModelRegistry()
         self.gpu_monitor = GPUMonitor()
+        # Visual bars live beneath the existing GPU status text.
+        self.gpu_bars = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.gpu_bars.set_hexpand(True)
+        self.gpu_label.get_parent().append(self.gpu_bars)
         self.controller = RuntimeController()
         self.inference_config = InferenceConfiguration()
         self.profiles = self.controller.all_profiles()
@@ -176,7 +180,10 @@ class MainWindow(Gtk.ApplicationWindow):
         label.set_text(status_text)
         description = self.profile_widgets.get(profile_id + ":description")
         if description is not None:
-            profile = self.controller.profiles[profile_id]
+            profile = next(
+                profile for profile in self.profiles
+                if profile.id == profile_id
+            )
             context = (config_state.desired.context_length if config_state
                        else profile.context_length)
             description.set_text(f"Docker Compose · :{profile.port} · {context:,} context")
@@ -671,14 +678,15 @@ class MainWindow(Gtk.ApplicationWindow):
     def refresh_gpu(self):
         stats = self.gpu_monitor.get_stats()
 
+        # Rebuild only the small visual section; retain the existing text label.
+        while child := self.gpu_bars.get_first_child():
+            self.gpu_bars.remove(child)
+
         if not stats:
-            self.gpu_label.set_text(
-                "GPU memory statistics unavailable"
-            )
+            self.gpu_label.set_text("GPU memory statistics unavailable")
             return
 
         lines = []
-
         for gpu in stats:
             lines.append(
                 f"{gpu.name}\n"
@@ -687,6 +695,31 @@ class MainWindow(Gtk.ApplicationWindow):
                 f"Available: {gpu.available_mib:,.0f} MiB\n"
                 f"Memory utilization: {gpu.utilization:.1f}%"
             )
+
+            total = gpu.total_mib
+            if total <= 0:
+                # Unknown capacity: don't imply a measured percentage.
+                caption = Gtk.Label(label=f"{gpu.name}: capacity unavailable", xalign=0)
+                caption.add_css_class("dim-label")
+                self.gpu_bars.append(caption)
+                continue
+
+            fraction = max(0.0, min(1.0, gpu.used_mib / total))
+            group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            name = Gtk.Label(label=gpu.name, xalign=0)
+            name.add_css_class("dim-label")
+            group.append(name)
+
+            bar = Gtk.ProgressBar()
+            bar.set_hexpand(True)
+            bar.set_fraction(fraction)
+            bar.set_show_text(False)
+            bar.set_tooltip_text(
+                f"{gpu.used_mib:,.0f} MiB used of {total:,.0f} MiB "
+                f"({fraction * 100:.1f}%)"
+            )
+            group.append(bar)
+            self.gpu_bars.append(group)
 
         self.gpu_label.set_text("\n\n".join(lines))
 
