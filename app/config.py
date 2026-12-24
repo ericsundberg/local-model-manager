@@ -1,9 +1,10 @@
 """Load and validate independent model execution profiles."""
 import json
 from pathlib import Path
+from app.paths import user_config_dir
 from app.models import ModelProfile
 
-PROFILE_DIR = Path(__file__).resolve().parent.parent / "config" / "profiles"
+PROFILE_DIR = user_config_dir() / "profiles"
 
 
 class ProfileStore:

@@ -10,10 +10,11 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.paths import user_config_dir
 from app.models import ModelProfile
 from app.process import run_command
 
-OVERRIDE_DIR = Path(__file__).resolve().parent.parent / "config" / "overrides"
+OVERRIDE_DIR = user_config_dir() / "overrides"
 SUPPORTED = ("--ctx-size", "--n-gpu-layers", "--parallel", "--flash-attn", "--alias")
 FLASH_MODES = ("auto", "on", "off")
 

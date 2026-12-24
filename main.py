@@ -3,6 +3,7 @@
 """Local Model Manager — application entry point."""
 
 import gi
+from pathlib import Path
 
 gi.require_version("Gtk", "4.0")
 
@@ -19,7 +20,7 @@ class LocalModelManager(Gtk.Application):
         Gtk.Application.do_startup(self)
 
         provider = Gtk.CssProvider()
-        provider.load_from_path("ui/resources/style.css")
+        provider.load_from_path(str(Path(__file__).resolve().parent / "ui/resources/style.css"))
 
         display = Gdk.Display.get_default()
         if display is not None:

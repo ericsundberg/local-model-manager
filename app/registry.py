@@ -1,6 +1,7 @@
 
 """Persistent registry for local GGUF models."""
 
+from app.paths import user_config_dir
 import json
 import os
 import tempfile
@@ -8,7 +9,7 @@ from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_DIR = PROJECT_ROOT / "config"
+CONFIG_DIR = user_config_dir()
 REGISTRY_FILE = CONFIG_DIR / "models.json"
 
 

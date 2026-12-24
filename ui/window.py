@@ -13,7 +13,7 @@ from app.resources import assess_model_memory
 from app.inference_settings import InferenceConfiguration, InferenceSettings, FLASH_MODES
 
 
-@Gtk.Template(filename="ui/resources/window.ui")
+@Gtk.Template(filename=str(Path(__file__).resolve().parent / "resources/window.ui"))
 class MainWindow(Gtk.ApplicationWindow):
     __gtype_name__ = "LocalModelManagerWindow"
 

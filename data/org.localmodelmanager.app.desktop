@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Local Model Manager
+Comment=Manage locally hosted language models
+Exec=@EXEC@
+Icon=org.localmodelmanager.app
+Terminal=false
+Categories=Utility;Development;
+StartupNotify=true
