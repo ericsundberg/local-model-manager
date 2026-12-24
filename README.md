@@ -1,75 +1,58 @@
-
 # Local Model Manager
 
-Local Model Manager is a lightweight, native Linux application for organizing and managing locally hosted large language models (LLMs).
+A lightweight GTK4 desktop application for managing locally hosted LLMs running through llama.cpp and Docker Compose.
 
-Built with **Python and GTK4**, it provides a centralized interface for managing model files, controlling inference servers, and monitoring GPU memory without requiring Electron or a bundled web browser.
+Local Model Manager provides model start/stop controls, runtime status, GPU memory monitoring, and inference configuration.
 
-## Features
+## Requirements
 
-- **Model Management:** Register, organize, load, unload, and restart local language models.
-- **Multiple Models:** Run multiple models simultaneously, with warnings about shared GPU resources.
-- **GPU Monitoring:** View total, used, and available GPU memory, with automatic refreshes when models are loaded or unloaded.
-- **Centralized Configuration:** Manage model paths, context lengths, server ports, and inference settings.
-- **Runtime Integration:** Manage llama.cpp servers running natively or through Docker.
-- **External Compatibility:** Use managed models with Open WebUI, Continue, and other OpenAI-compatible clients.
-- **Lightweight Interface:** Native GTK4 interface with CSS styling and minimal resource overhead.
+- Linux desktop with GTK4 and PyGObject
+- Python 3
+- Docker with Compose support
+- Existing llama.cpp model deployments
 
 ## Installation
 
-### Requirements
+Clone the repository and run the installer:
 
-- Linux with GTK4 support
-- Python 3
-- PyGObject
-- GTK4
-- llama.cpp for model inference
-- Docker (optional, for containerized model servers)
-
-### Arch Linux / CachyOS
-
-Install the required dependencies:
-
-```fish
-sudo pacman -S --needed python python-gobject gtk4
-```
-
-Clone the repository:
-
-```fish
-git clone https://github.com/OWNER/local-model-manager.git
+```sh
+git clone https://github.com/ericsundberg/local-model-manager.git
 cd local-model-manager
+./install.sh
 ```
 
-Replace `OWNER` with the repository's GitHub account or organization.
+The installer does not require root privileges. It installs the application to `~/.local/share/local-model-manager`, creates a desktop launcher, and stores configuration in `~/.config/local-model-manager`.
 
-### Running the Application
+Launch **Local Model Manager** from your desktop application menu or run:
 
-Once the application has been implemented, it will be launched with:
-
-```fish
-python main.py
+```sh
+~/.local/bin/local-model-manager
 ```
 
-**Development status:** The application is under development. Installation and launch instructions describe the intended setup and are not yet verified against a functional release.
+To update the application, pull the latest changes and rerun `./install.sh`.
 
-## Configuration
+## Uninstallation
 
-Model configurations will be stored in JSON files. Users will be able to register models from existing directories without moving or duplicating their files.
+From the cloned repository, run:
 
-The application will support configurable model directories and individual runtime settings.
+```sh
+./uninstall.sh
+```
 
-## Technology
+This removes the installed application, desktop entry, icon, and launcher.
 
-- **Python:** Application logic and system integration
-- **GTK4 / PyGObject:** Native graphical interface
-- **GtkBuilder XML:** Interface layouts
-- **GTK CSS:** Interface styling
-- **JSON:** Model registry and configuration
-- **llama.cpp:** Initial inference backend
+**Uninstallation preserves** model profiles, application configuration, GGUF files, and Docker deployments. User configuration remains in `~/.config/local-model-manager`.
 
-## License
+## Development
 
-Licensed under the **Apache License, Version 2.0**.
+Run directly from the repository:
 
-See [LICENSE](LICENSE) for the full license text.
+```sh
+python3 main.py
+```
+
+Run the tests:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
