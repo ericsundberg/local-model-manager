@@ -1,0 +1,13 @@
+{
+  "id": "devstral-small-2-24b",
+  "name": "Devstral Small 2 24B (Q4_K_M)",
+  "model_path": "/home/eric/Models/mistral/devstral-small-2-24b/Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf",
+  "compose_file": "/home/eric/Applications/llama-devstral/compose.yaml",
+  "env_file": "/home/eric/Applications/llama-devstral/.env",
+  "container_name": "llama-devstral",
+  "port": 8002,
+  "alias": "models/devstral-small-2.gguf",
+  "context_length": 131072,
+  "gpu_layers": 99,
+  "backend": "docker-compose"
+}
