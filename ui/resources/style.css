@@ -20,3 +20,10 @@ window { font-size: 14px; }
 .memory-warning { color: #d99a32; font-weight: 500; }
 /* Avoid negative slider intrinsic dimensions in some GTK4 themes. */
 switch slider { min-width: 0; min-height: 0; }
+
+/* VRAM usage: a thicker, more legible progress bar. */
+progressbar.vram-progress trough,
+progressbar.vram-progress progress {
+    min-height: 14px;
+    border-radius: 7px;
+}

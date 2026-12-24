@@ -706,11 +706,8 @@ class MainWindow(Gtk.ApplicationWindow):
 
             fraction = max(0.0, min(1.0, gpu.used_mib / total))
             group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            name = Gtk.Label(label=gpu.name, xalign=0)
-            name.add_css_class("dim-label")
-            group.append(name)
-
             bar = Gtk.ProgressBar()
+            bar.add_css_class("vram-progress")
             bar.set_hexpand(True)
             bar.set_fraction(fraction)
             bar.set_show_text(False)
