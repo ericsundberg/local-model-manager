@@ -40,7 +40,7 @@ class DockerRuntime:
             # Only a genuinely missing container should be treated as absent.
             # Docker daemon and permission failures must remain visible.
             from app.process import CommandError
-            if isinstance(exc, CommandError) and "No such object" in str(exc):
+            if isinstance(exc, CommandError) and "no such object" in str(exc).lower():
                 return "absent"
             raise
 
@@ -56,9 +56,9 @@ class DockerRuntime:
         state = self.container_status(profile)
         if state == "running":
             return "ready" if self.is_ready(profile) else "starting"
-        if state in ("created", "restarting"):
+        if state == "restarting":
             return "starting"
-        if state in ("exited", "dead", "absent"):
+        if state in ("created", "exited", "dead", "absent"):
             return "stopped"
         return state
 
