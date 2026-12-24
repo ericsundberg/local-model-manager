@@ -9,6 +9,7 @@ from gi.repository import Gtk, GLib, Gio
 from app.gpu import GPUMonitor
 from app.registry import ModelRegistry
 from app.runtime import RuntimeController
+from app.resources import assess_model_memory
 
 
 @Gtk.Template(filename="ui/resources/window.ui")
@@ -127,12 +128,18 @@ class MainWindow(Gtk.ApplicationWindow):
         )
         details.append(description)
 
+        info = Gtk.Button.new_from_icon_name("dialog-information-symbolic")
+        info.set_valign(Gtk.Align.CENTER)
+        info.set_tooltip_text("View model configuration")
+        info.connect("clicked", self.on_profile_info, profile)
+
         toggle = Gtk.Switch()
         toggle.set_valign(Gtk.Align.CENTER)
         toggle.set_halign(Gtk.Align.END)
         toggle.set_tooltip_text("Start or stop the model server")
         handler_id = toggle.connect("notify::active", self.on_profile_toggled, profile.id)
         content.append(details)
+        content.append(info)
         content.append(toggle)
         row.set_child(content)
         self.model_list.append(row)
@@ -170,15 +177,90 @@ class MainWindow(Gtk.ApplicationWindow):
         finally:
             toggle.handler_unblock(handler_id)
 
-    def on_profile_toggled(self, toggle, _pspec, profile_id):
-        if profile_id in self.busy_profiles or self._closed:
+    def on_profile_info(self, _button, profile):
+        """Show effective deployment locations without suggesting JSON edits apply to Docker."""
+        try:
+            size_mib = (profile.model_path.stat().st_size + 1048575) // 1048576
+            size = f"{size_mib:,} MiB"
+        except OSError:
+            size = "Unavailable"
+        self.show_message(
+            f"{profile.name} — deployment configuration",
+            f"GGUF: {profile.model_path}\n"
+            f"GGUF file size: {size}\n"
+            f"Docker Compose: {profile.compose_file}\n"
+            f"Environment: {profile.env_file}\n"
+            f"Container: {profile.container_name}\n"
+            f"Endpoint: http://127.0.0.1:{profile.port}\n"
+            f"Model alias: {profile.alias}\n"
+            f"Profile context: {profile.context_length:,}\n"
+            f"Profile GPU layers: {profile.gpu_layers}\n\n"
+            "Compose settings control the actual llama.cpp process. "
+            "These profile values are descriptive; changing them alone does not reconfigure Docker."
+        )
+
+    def _confirm_start(self, profile_id):
+        """Require confirmation only if a lower-bound VRAM check indicates risk."""
+        profile = self.controller.profiles.get(profile_id)
+        try:
+            stats = self.gpu_monitor.get_stats()
+            # Multiple GPUs: use the largest reported free pool, not their sum.
+            available = max((gpu.available_bytes for gpu in stats), default=None)
+            assessment = assess_model_memory(profile.model_path, available)
+        except OSError as error:
+            self.show_message("Cannot start model", error)
+            self.render_profile(profile_id)
             return
-        action = "start" if toggle.get_active() else "stop"
+
+        if not assessment.warning:
+            self._launch_action(profile_id, "start")
+            return
+
+        available_text = ("unknown" if assessment.available_mib is None
+                          else f"{assessment.available_mib:,} MiB")
+        dialog = Gtk.AlertDialog()
+        dialog.set_message("GPU memory may be insufficient")
+        dialog.set_detail(
+            f"{profile.name}\n"
+            f"GGUF file size: {assessment.model_mib:,} MiB\n"
+            f"Free VRAM: {available_text}\n"
+            f"Reserve: {assessment.reserve_mib:,} MiB\n\n"
+            f"{assessment.reason}\n"
+            "This is an approximate check, not a reliable peak VRAM forecast. "
+            "Starting may fail or spill into system memory. Continue?"
+        )
+        dialog.set_buttons(["Cancel", "Start anyway"])
+        dialog.set_cancel_button(0)
+        dialog.set_default_button(0)
+        dialog.choose(self, None, self._start_confirmed, profile_id)
+
+    def _start_confirmed(self, dialog, result, profile_id):
+        try:
+            selected = dialog.choose_finish(result)
+        except GLib.Error:
+            selected = 0
+        if selected == 1 and not self._closed:
+            self._launch_action(profile_id, "start")
+        else:
+            self.render_profile(profile_id)
+
+    def _launch_action(self, profile_id, action):
+        if self._closed or profile_id in self.busy_profiles:
+            return
         self.busy_profiles.add(profile_id)
         self._poll_generation += 1
         self.profile_states[profile_id] = "starting" if action == "start" else "stopping"
         self.render_profile(profile_id)
         self.executor.submit(self._perform_action, profile_id, action)
+
+    def on_profile_toggled(self, toggle, _pspec, profile_id):
+        if profile_id in self.busy_profiles or self._closed:
+            return
+        action = "start" if toggle.get_active() else "stop"
+        if action == "start":
+            self._confirm_start(profile_id)
+        else:
+            self._launch_action(profile_id, action)
 
     def _perform_action(self, profile_id, action):
         try:
