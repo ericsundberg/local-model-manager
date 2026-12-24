@@ -17,8 +17,12 @@ class DockerRuntime:
             raise FileNotFoundError(f"Compose file not found: {profile.compose_file}")
         if not profile.env_file.is_file():
             raise FileNotFoundError(f"Environment file not found: {profile.env_file}")
-        args = ["docker", "compose", "-f", str(profile.compose_file),
-                "--env-file", str(profile.env_file), *action]
+        from app.inference_settings import override_path
+        args = ["docker", "compose", "-f", str(profile.compose_file)]
+        managed = override_path(profile)
+        if managed.is_file():
+            args.extend(["-f", str(managed)])
+        args.extend(["--env-file", str(profile.env_file), *action])
         return self.runner(args, timeout=timeout)
 
     def inspect(self, profile: ModelProfile) -> dict:

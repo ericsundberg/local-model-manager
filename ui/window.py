@@ -10,6 +10,7 @@ from app.gpu import GPUMonitor
 from app.registry import ModelRegistry
 from app.runtime import RuntimeController
 from app.resources import assess_model_memory
+from app.inference_settings import InferenceConfiguration, InferenceSettings, FLASH_MODES
 
 
 @Gtk.Template(filename="ui/resources/window.ui")
@@ -30,6 +31,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.registry = ModelRegistry()
         self.gpu_monitor = GPUMonitor()
         self.controller = RuntimeController()
+        self.inference_config = InferenceConfiguration()
         self.profiles = self.controller.all_profiles()
         self.profile_ids = {profile.id for profile in self.profiles}
         self.profile_paths = {profile.model_path.resolve() for profile in self.profiles}
@@ -133,6 +135,11 @@ class MainWindow(Gtk.ApplicationWindow):
         info.set_tooltip_text("View model configuration")
         info.connect("clicked", self.on_profile_info, profile)
 
+        settings_button = Gtk.Button.new_from_icon_name("emblem-system-symbolic")
+        settings_button.set_valign(Gtk.Align.CENTER)
+        settings_button.set_tooltip_text("Edit inference settings (stop model first)")
+        settings_button.connect("clicked", self.on_profile_settings, profile.id)
+
         toggle = Gtk.Switch()
         toggle.set_valign(Gtk.Align.CENTER)
         toggle.set_halign(Gtk.Align.END)
@@ -140,6 +147,7 @@ class MainWindow(Gtk.ApplicationWindow):
         handler_id = toggle.connect("notify::active", self.on_profile_toggled, profile.id)
         content.append(details)
         content.append(info)
+        content.append(settings_button)
         content.append(toggle)
         row.set_child(content)
         self.model_list.append(row)
@@ -198,6 +206,121 @@ class MainWindow(Gtk.ApplicationWindow):
             "Compose settings control the actual llama.cpp process. "
             "These profile values are descriptive; changing them alone does not reconfigure Docker."
         )
+
+    def on_profile_settings(self, _button, profile_id):
+        if profile_id in self.busy_profiles:
+            self.show_message("Model busy", "Wait for the current operation to finish.")
+            return
+        if self.profile_states.get(profile_id) != "stopped":
+            self.show_message("Stop model first",
+                              "Inference settings can only be changed while the model is stopped.")
+            return
+        profile = self.controller.profiles.get(profile_id)
+        self.executor.submit(self._read_inference_settings, profile)
+
+    def _read_inference_settings(self, profile):
+        try:
+            settings = self.inference_config.read(profile)
+            error = None
+        except Exception as exc:
+            settings, error = None, str(exc)
+        GLib.idle_add(self._settings_loaded, profile, settings, error)
+
+    def _settings_loaded(self, profile, settings, error):
+        if self._closed:
+            return GLib.SOURCE_REMOVE
+        if error:
+            self.show_message("Unable to read effective Compose settings", error)
+            return GLib.SOURCE_REMOVE
+
+        dialog = Gtk.Dialog(title=f"Inference settings — {profile.name}", transient_for=self,
+                            modal=True)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Save", Gtk.ResponseType.ACCEPT)
+        area = dialog.get_content_area()
+        area.set_margin_top(16)
+        area.set_margin_bottom(16)
+        area.set_margin_start(16)
+        area.set_margin_end(16)
+        area.set_spacing(12)
+
+        grid = Gtk.Grid(column_spacing=16, row_spacing=12)
+        area.append(grid)
+        controls = {}
+
+        def add_row(index, title, widget):
+            label = Gtk.Label(label=title, xalign=0)
+            grid.attach(label, 0, index, 1, 1)
+            widget.set_hexpand(True)
+            grid.attach(widget, 1, index, 1, 1)
+            return widget
+
+        controls["context"] = add_row(0, "Context tokens",
+            Gtk.SpinButton.new_with_range(1, 1048576, 1))
+        controls["context"].set_value(settings.context_length)
+        controls["layers"] = add_row(1, "GPU layers",
+            Gtk.SpinButton.new_with_range(-1, 999, 1))
+        controls["layers"].set_value(settings.gpu_layers)
+        controls["parallel"] = add_row(2, "Parallel slots",
+            Gtk.SpinButton.new_with_range(1, 256, 1))
+        controls["parallel"].set_value(settings.parallel)
+        controls["flash"] = add_row(3, "Flash attention",
+            Gtk.DropDown.new_from_strings(list(FLASH_MODES)))
+        controls["flash"].set_selected(FLASH_MODES.index(settings.flash_attention))
+        controls["alias"] = add_row(4, "Model alias", Gtk.Entry())
+        controls["alias"].set_text(settings.alias)
+
+        note = Gtk.Label(label="Saving changes the next Docker Compose launch, not a running server.",
+                         xalign=0, wrap=True)
+        note.add_css_class("dim-label")
+        area.append(note)
+
+        def on_response(dlg, response):
+            if response != Gtk.ResponseType.ACCEPT:
+                dlg.destroy()
+                return
+            try:
+                candidate = InferenceSettings(
+                    context_length=controls["context"].get_value_as_int(),
+                    gpu_layers=controls["layers"].get_value_as_int(),
+                    parallel=controls["parallel"].get_value_as_int(),
+                    flash_attention=FLASH_MODES[controls["flash"].get_selected()],
+                    alias=controls["alias"].get_text().strip(),
+                )
+                candidate.validate()
+            except (ValueError, IndexError) as exc:
+                self.show_message("Invalid inference settings", exc)
+                return
+            dlg.destroy()
+            self.busy_profiles.add(profile.id)
+            self.render_profile(profile.id)
+            self.executor.submit(self._save_inference_settings, profile, candidate)
+
+        dialog.connect("response", on_response)
+        dialog.present()
+        return GLib.SOURCE_REMOVE
+
+    def _save_inference_settings(self, profile, settings):
+        try:
+            self.inference_config.save(profile, settings)
+            error = None
+        except Exception as exc:
+            error = str(exc)
+        GLib.idle_add(self._settings_saved, profile.id, error)
+
+    def _settings_saved(self, profile_id, error):
+        if self._closed:
+            return GLib.SOURCE_REMOVE
+        self.busy_profiles.discard(profile_id)
+        self._poll_generation += 1
+        self.render_profile(profile_id)
+        if error:
+            self.show_message("Unable to save inference settings", error)
+        else:
+            self.show_message("Settings saved",
+                "The next start will use the manager's validated Compose override.")
+        self.poll_statuses()
+        return GLib.SOURCE_REMOVE
 
     def _confirm_start(self, profile_id):
         """Require confirmation only if a lower-bound VRAM check indicates risk."""
