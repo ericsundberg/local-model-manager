@@ -13,35 +13,6 @@
         <property name="orientation">vertical</property>
 
         <child>
-          <object class="GtkHeaderBar">
-            <property name="show-title-buttons">true</property>
-
-            <child type="title">
-              <object class="GtkLabel">
-                <property name="label">Local Model Manager</property>
-                <style>
-                  <class name="title"/>
-                </style>
-              </object>
-            </child>
-
-            <child type="end">
-              <object class="GtkButton" id="refresh_button">
-                <property name="icon-name">view-refresh-symbolic</property>
-                <property name="tooltip-text">Refresh GPU statistics</property>
-              </object>
-            </child>
-
-            <child type="end">
-              <object class="GtkButton" id="add_model_button">
-                <property name="icon-name">list-add-symbolic</property>
-                <property name="tooltip-text">Register a GGUF model</property>
-              </object>
-            </child>
-          </object>
-        </child>
-
-        <child>
           <object class="GtkScrolledWindow">
             <property name="vexpand">true</property>
             <property name="hscrollbar-policy">never</property>
@@ -89,12 +60,36 @@
                     <property name="spacing">12</property>
 
                     <child>
-                      <object class="GtkLabel">
-                        <property name="label">Registered Models</property>
-                        <property name="xalign">0</property>
-                        <style>
-                          <class name="section-heading"/>
-                        </style>
+                      <object class="GtkBox">
+                        <property name="orientation">horizontal</property>
+                        <property name="spacing">12</property>
+
+                        <child>
+                          <object class="GtkLabel">
+                            <property name="label">Registered Models</property>
+                            <property name="xalign">0</property>
+                            <property name="hexpand">true</property>
+                            <style>
+                              <class name="section-heading"/>
+                            </style>
+                          </object>
+                        </child>
+
+                        <child>
+                          <object class="GtkButton" id="add_model_button">
+                            <property name="icon-name">list-add-symbolic</property>
+                            <property name="tooltip-text">Register a GGUF model</property>
+                            <property name="valign">center</property>
+                          </object>
+                        </child>
+
+                        <child>
+                          <object class="GtkButton" id="refresh_button">
+                            <property name="icon-name">view-refresh-symbolic</property>
+                            <property name="tooltip-text">Refresh models and GPU statistics</property>
+                            <property name="valign">center</property>
+                          </object>
+                        </child>
                       </object>
                     </child>
 
