@@ -1,0 +1,13 @@
+{
+  "id": "minicpm5-2b",
+  "name": "MiniCPM5 2B (Q4_K_M)",
+  "model_path": "/home/eric/Models/openbmb/minicpm5-2b/MiniCPM5-2B-Q4_K_M.gguf",
+  "compose_file": "/home/eric/Applications/llama-minicpm5-2b/compose.yaml",
+  "env_file": "/home/eric/Applications/llama-minicpm5-2b/.env",
+  "container_name": "llama-minicpm5-2b",
+  "port": 8004,
+  "alias": "models/minicpm5-2b.gguf",
+  "context_length": 131072,
+  "gpu_layers": 99,
+  "backend": "docker-compose"
+}

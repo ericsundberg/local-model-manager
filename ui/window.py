@@ -8,6 +8,7 @@ from gi.repository import Gtk, GLib, Gio
 
 from app.gpu import GPUMonitor
 from app.registry import ModelRegistry
+from app.provisioning import DeploymentProvisioner, available_port
 from app.runtime import RuntimeController
 from app.resources import assess_model_memory
 from app.inference_settings import InferenceConfiguration, InferenceSettings, FLASH_MODES
@@ -29,6 +30,7 @@ class MainWindow(Gtk.ApplicationWindow):
         super().__init__(**kwargs)
 
         self.registry = ModelRegistry()
+        self.provisioner = DeploymentProvisioner(registry=self.registry)
         self.gpu_monitor = GPUMonitor()
         # Visual bars live beneath the existing GPU status text.
         self.gpu_bars = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -99,6 +101,16 @@ class MainWindow(Gtk.ApplicationWindow):
             f"{len(self.registry.all())} registry entries"
         )
 
+    @staticmethod
+    def format_gguf_size(path):
+        """Return the actual GGUF file size in GiB."""
+        try:
+            size_bytes = Path(path).stat().st_size
+        except OSError:
+            return "Unavailable"
+
+        return f"{size_bytes / (1024 ** 3):.2f} GiB"
+
     def add_profile_row(self, profile):
         row = Gtk.ListBoxRow()
         row.add_css_class("model-row")
@@ -119,7 +131,6 @@ class MainWindow(Gtk.ApplicationWindow):
 
         status = Gtk.Label(label="Checking…", xalign=1)
         status.add_css_class("runtime-status")
-        heading.append(status)
         details.append(heading)
 
         description = Gtk.Label(
@@ -150,7 +161,19 @@ class MainWindow(Gtk.ApplicationWindow):
         toggle.set_halign(Gtk.Align.END)
         toggle.set_tooltip_text("Start or stop the model server")
         handler_id = toggle.connect("notify::active", self.on_profile_toggled, profile.id)
+        size_label = Gtk.Label(
+            label=self.format_gguf_size(profile.model_path),
+            xalign=1,
+        )
+        size_label.add_css_class("dim-label")
+        size_label.set_size_request(105, -1)
+        size_label.set_tooltip_text(
+            f"GGUF disk size: {profile.model_path}"
+        )
+
         content.append(details)
+        content.append(size_label)
+        content.append(status)
         content.append(info)
         content.append(settings_button)
         content.append(toggle)
@@ -554,12 +577,11 @@ class MainWindow(Gtk.ApplicationWindow):
             missing.add_css_class("memory-warning")
             details.append(missing)
 
-        toggle = Gtk.Switch()
-        toggle.set_valign(Gtk.Align.CENTER)
-        toggle.set_sensitive(False)
-        toggle.set_tooltip_text(
-            "Available after runtime integration"
-        )
+        configure_button = Gtk.Button(label="Configure")
+        configure_button.set_valign(Gtk.Align.CENTER)
+        configure_button.set_sensitive(exists)
+        configure_button.set_tooltip_text("Create a llama.cpp Docker Compose deployment")
+        configure_button.connect("clicked", self.on_configure_model, model)
 
         remove_button = Gtk.Button.new_from_icon_name(
             "user-trash-symbolic"
@@ -574,12 +596,113 @@ class MainWindow(Gtk.ApplicationWindow):
             model,
         )
 
+        size_label = Gtk.Label(
+            label=self.format_gguf_size(path),
+            xalign=1,
+        )
+        size_label.add_css_class("dim-label")
+        size_label.set_size_request(105, -1)
+        size_label.set_tooltip_text(
+            f"GGUF disk size: {path}"
+        )
+
         content.append(details)
-        content.append(toggle)
+        content.append(size_label)
+        content.append(configure_button)
         content.append(remove_button)
 
         row.set_child(content)
         self.model_list.append(row)
+
+    def on_configure_model(self, _button, model):
+        """Configure a registered GGUF before enabling lifecycle controls."""
+        try:
+            proposed_port = available_port(
+                self.controller.all_profiles(), self.registry.all(),
+                exclude_registry_id=model["id"],
+            )
+        except Exception as exc:
+            self.show_message("Unable to allocate port", str(exc))
+            return
+
+        dialog = Gtk.Dialog(title="Configure model deployment", transient_for=self, modal=True)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Create deployment", Gtk.ResponseType.ACCEPT)
+        area = dialog.get_content_area()
+        area.set_spacing(10)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(area, f"set_margin_{side}")(16)
+        fields = (
+            ("Name", "name", model["name"]),
+            ("Port", "port", str(proposed_port)),
+            ("Context length", "context_length", str(model.get("context_length", 131072))),
+            ("GPU layers", "gpu_layers", str(model.get("gpu_layers", 99))),
+            ("Parallel slots", "parallel", "1"),
+            ("Flash attention (auto/on/off)", "flash_attention", "auto"),
+            ("Alias (optional)", "alias", ""),
+            ("External Docker network (optional)", "network", ""),
+        )
+        entries = {}
+        grid = Gtk.Grid(column_spacing=12, row_spacing=10)
+        for index, (label, key, default) in enumerate(fields):
+            caption = Gtk.Label(label=label, xalign=0)
+            entry = Gtk.Entry()
+            entry.set_text(default)
+            entry.set_hexpand(True)
+            grid.attach(caption, 0, index, 1, 1)
+            grid.attach(entry, 1, index, 1, 1)
+            entries[key] = entry
+        area.append(grid)
+        dialog.connect("response", self._configure_response, model, entries)
+        dialog.present()
+
+    def _configure_response(self, dialog, response, model, entries):
+        if response != Gtk.ResponseType.ACCEPT:
+            dialog.destroy()
+            return
+        values = {key: entry.get_text().strip() for key, entry in entries.items()}
+        try:
+            kwargs = dict(
+                name=values["name"], port=int(values["port"]),
+                context_length=int(values["context_length"]),
+                gpu_layers=int(values["gpu_layers"]),
+                parallel=int(values["parallel"]),
+                flash_attention=values["flash_attention"],
+                alias=values["alias"] or None,
+                network=values["network"] or None,
+                registry_id=model["id"],
+            )
+        except ValueError as exc:
+            self.show_message("Invalid deployment settings", str(exc))
+            return
+        dialog.destroy()
+        self.add_model_button.set_sensitive(False)
+        self.executor.submit(self._create_deployment, model, kwargs)
+
+    def _create_deployment(self, model, kwargs):
+        try:
+            profile = self.provisioner.create(model["path"], **kwargs)
+            error = None
+        except Exception as exc:
+            profile, error = None, str(exc)
+        GLib.idle_add(self._deployment_created, profile, error)
+
+    def _deployment_created(self, profile, error):
+        if self._closed:
+            return GLib.SOURCE_REMOVE
+        self.add_model_button.set_sensitive(True)
+        if error:
+            self.show_message("Unable to create deployment", error)
+            return GLib.SOURCE_REMOVE
+        self.profiles = self.controller.all_profiles()
+        self.profile_ids = {item.id for item in self.profiles}
+        self.profile_paths = {item.model_path.resolve() for item in self.profiles}
+        self.profile_states[profile.id] = "checking"
+        self._poll_generation += 1
+        self.refresh_models()
+        self.poll_statuses()
+        self.refresh_gpu()
+        return GLib.SOURCE_REMOVE
 
     def on_add_model(self, _button):
         dialog = Gtk.FileDialog()
